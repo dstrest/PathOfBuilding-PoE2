@@ -1019,25 +1019,30 @@ function buildMode:ReorderLoadout(oldIndex, newIndex)
 	self:SetActiveLoadout(self:GetLoadoutByName(activeTitle))
 end
 
+-- Estimates the level a build needs for its allocated passives. Also accepts a CompareEntry.
+function buildMode:EstimateLevel(build)
+	local pointsUsed, _, _, _, set1, set2, set3 = build.spec:CountAllocNodes()
+	-- A weapon set point is spent once for a node in every set, so only the most used set costs points
+	local weaponSetPointsShared = set1 + set2 + set3 - m_max(set1, set2, set3)
+	local extra = build.calcsTab.mainOutput and build.calcsTab.mainOutput.ExtraPoints or 0
+	local level, act = 1, 0
+	repeat
+		act = act + 1
+		level = m_min(m_max(pointsUsed + 1 - self.acts[act].questPoints - extra - weaponSetPointsShared, self.acts[act].level), 100)
+	until act == self.maxActs or level <= self.acts[act + 1].level
+	return level, act, weaponSetPointsShared
+end
+
 function buildMode:EstimatePlayerProgress()
 	if self.spec then
 		local PointsUsed, AscUsed, SecondaryAscUsed, socketsUsed, weaponSet1Used, weaponSet2Used, weaponSet3Used = self.spec:CountAllocNodes()
 		local weaponSetUsed = { weaponSet1Used, weaponSet2Used, weaponSet3Used }
 		local weaponSetCount = m_max(self.itemsTab:GetWeaponSetCount(), weaponSet3Used > 0 and 3 or 2)
-		-- A weapon set point is spent once for a node in every set, so only the most used set costs points
-		local weaponSetPointsShared = -m_max(weaponSet1Used, weaponSet2Used, weaponSet3Used)
-		for set = 1, weaponSetCount do
-			weaponSetPointsShared = weaponSetPointsShared + weaponSetUsed[set]
-		end
 		local extra = self.calcsTab.mainOutput and self.calcsTab.mainOutput.ExtraPoints or 0
 		local maxWeaponSets = self.maxWeaponSets
 		local extraWeaponSets = self.calcsTab.mainOutput and self.calcsTab.mainOutput.PassivePointsToWeaponSetPoints or 0
-		local usedMax, ascMax, secondaryAscMax, level, act = 99 + maxWeaponSets + extra, 8, 8, 1, 0
-
-		repeat
-			act = act + 1
-			level = m_min(m_max(PointsUsed + 1 -  self.acts[act].questPoints - extra - weaponSetPointsShared, self.acts[act].level), 100)
-		until act == self.maxActs or level <= self.acts[act + 1].level
+		local usedMax, ascMax, secondaryAscMax = 99 + maxWeaponSets + extra, 8, 8
+		local level, act, weaponSetPointsShared = self:EstimateLevel(self)
 
 		if self.characterLevelAutoMode and self.characterLevel ~= level then
 			self.characterLevel = level

@@ -217,14 +217,19 @@ function CompareTabClass:InitControls()
 	-- Build B selector dropdown
 	self.controls.compareBuildLabel = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.subTabAnchor, "TOPLEFT" }, { 0, -88, 0, 16 }, "^7Compare with:")
 	self.controls.compareBuildSelect = new("DropDownControl"):DropDownControl({ "LEFT", self.controls.compareBuildLabel, "RIGHT" }, { 4, 0, 250, 20 }, {}, function(index, value)
-		if index and index > 0 and index <= #self.compareEntries then
-			self.activeCompareIndex = index
+		if value.loadoutName then
+			self:CompareLoadout(value.loadoutName)
+		elseif value.entryIndex then
+			self.activeCompareIndex = value.entryIndex
 			self.treeSearchNeedsSync = true
 		end
 	end)
 	self.controls.compareBuildSelect.enabled = function()
-		return #self.compareEntries > 0
+		return #self.controls.compareBuildSelect.list > 1 or #self.compareEntries > 0
 	end
+	self.controls.compareBuildSelect.enableDroppedWidth = true
+	self.controls.compareBuildSelect.maxDroppedWidth = 700
+	self.controls.compareBuildSelect.tooltipText = "^7Choose an imported build, or another loadout of this build.\nThe active loadout is the one being compared, so choose your current character in the Loadouts list at the top."
 
 	-- Import button (opens import popup)
 	self.controls.importBtn = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.compareBuildSelect, "RIGHT" }, { 8, 0, 100, 20 }, "Import...", function()
@@ -1362,16 +1367,85 @@ function CompareTabClass:ReimportPrimary()
 	importTab:DownloadItems()
 end
 
--- Update the build selector dropdown
+-- Compare the active loadout with another loadout of the same build.
+-- This is a copy, so choose the loadout again to pick up later changes to it.
+function CompareTabClass:CompareLoadout(loadoutName)
+	local build = self.primaryBuild
+	local loadout = build:GetLoadoutByName(loadoutName)
+	if not loadout or not loadout.specId then
+		return false
+	end
+	-- Trees are slow to load, so copy only the one needed
+	local xml = common.xml.ParseXML(build:SaveDB("code"))
+	for index, section in ipairs(xml[1]) do
+		if section.elem == "Tree" then
+			xml[1][index] = { elem = "Tree", attrib = { activeSpec = "1" }, section[loadout.specId] }
+		end
+	end
+	loadout.specId = 1
+	if not self:ImportBuild(common.xml.ComposeXML(xml[1]), loadoutName) then
+		return false
+	end
+	local entry = t_remove(self.compareEntries)
+	-- Keep one loadout at a time, as each copy holds the whole build
+	for index = #self.compareEntries, 1, -1 do
+		if self.compareEntries[index].loadoutName then
+			t_remove(self.compareEntries, index)
+		end
+	end
+	t_insert(self.compareEntries, entry)
+	self.activeCompareIndex = #self.compareEntries
+	self.treeSearchNeedsSync = true
+	self.configNeedsRebuild = true
+
+	entry.loadoutName = loadoutName
+	build.SetActiveLoadout(entry, loadout)
+	entry.mainSocketGroup = 1
+	entry:Rebuild()
+	if entry.characterLevelAutoMode then
+		entry.characterLevel = build:EstimateLevel(entry)
+		entry.configTab:BuildModList()
+	end
+
+	-- Select the same skill in both, when the loadout has it
+	local group = build.skillsTab.socketGroupList[build.mainSocketGroup]
+	local skill = group and group.displaySkillList and group.displaySkillList[group.mainActiveSkill or 1]
+	local skillName = skill and skill.activeEffect.grantedEffect.name
+	for groupIndex, entryGroup in ipairs(entry.skillsTab.socketGroupList) do
+		for skillIndex, entrySkill in ipairs(entryGroup.displaySkillList or {}) do
+			if entry.mainSocketGroup == 1 and entrySkill.activeEffect.grantedEffect.name == skillName then
+				entry.mainSocketGroup = groupIndex
+				entryGroup.mainActiveSkill = skillIndex
+			end
+		end
+	end
+	entry:SyncCalcsSkillSelection()
+	entry:Rebuild()
+	build.spec:SetWindowTitleWithBuildClass()
+	self:UpdateBuildSelector()
+	return true
+end
+
+-- Update the build selector dropdown: comparison builds, then this build's other loadouts
 function CompareTabClass:UpdateBuildSelector()
 	local list = {}
+	if self.activeCompareIndex == 0 then
+		t_insert(list, { label = "^8Choose a loadout or import a build" })
+	end
+	local active = self:GetActiveCompare()
 	for i, entry in ipairs(self.compareEntries) do
-		t_insert(list, entry.label or ("Build " .. i))
+		t_insert(list, { label = entry.label or ("Build " .. i), entryIndex = i })
 	end
-	self.controls.compareBuildSelect.list = list
-	if self.activeCompareIndex > 0 and self.activeCompareIndex <= #list then
-		self.controls.compareBuildSelect.selIndex = self.activeCompareIndex
+	local build = self.primaryBuild
+	local loadouts = build.controls.buildLoadouts.list
+	for i = 2, #loadouts do
+		-- Headings and commands in this list start with ^7^7
+		if not loadouts[i]:find("^7^7", 1, true) and i ~= build.controls.buildLoadouts.selIndex and not (active and active.loadoutName == loadouts[i]) then
+			t_insert(list, { label = loadouts[i], loadoutName = loadouts[i] })
+		end
 	end
+	self.controls.compareBuildSelect:SetList(list)
+	self.controls.compareBuildSelect.selIndex = m_max(self.activeCompareIndex, 1)
 end
 
 -- Get the active comparison entry
@@ -1744,6 +1818,9 @@ function CompareTabClass:Draw(viewPort, inputEvents)
 		width = viewPort.width,
 		height = viewPort.height - LAYOUT.controlBarHeight,
 	}
+
+	-- The build's loadouts can change at any time
+	self:UpdateBuildSelector()
 
 	-- Get active comparison early (needed for footer positioning before ProcessControlsInput)
 	local compareEntry = self:GetActiveCompare()
