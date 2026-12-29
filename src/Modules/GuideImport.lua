@@ -65,6 +65,23 @@ local function trim(text)
 	return (text:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+-- Loadout lists are narrow, so drop what doesn't tell guides apart: brackets, version, "Build Guide".
+local MAX_GUIDE_NAME = 36
+local function shortGuideName(name)
+	local short = name:gsub("%b()", ""):gsub("%b[]", ""):gsub("%f[%w]%d+%.%d+%f[^%w]", "")
+	short = trim(short:gsub("%f[%a][Bb]uild%f[%A]", ""):gsub("%f[%a][Gg]uide%f[%A]", ""):gsub("%s+", " "))
+	while #short > MAX_GUIDE_NAME and short:find(" ") do
+		short = short:gsub(" [^ ]*$", "")
+	end
+	-- Don't end on punctuation or a joining word
+	local previous
+	repeat
+		previous = short
+		short = short:gsub("[%s%-+,:|/&]+$", ""):gsub(" of$", ""):gsub(" the$", ""):gsub(" and$", "")
+	until short == previous
+	return short ~= "" and short or name
+end
+
 -- The query index can change, so search for the document.
 local function findGuide(node, depth)
 	if type(node) ~= "table" or depth > 14 then
@@ -490,7 +507,7 @@ function M.Import(build, variants)
 	local results = {}
 	for _, entry in ipairs(variants) do
 		-- PoB gives braces and colour codes in a loadout name a special meaning.
-		local title = trim((((entry.guide and entry.guide .. " / " or "") .. entry.name):gsub("[{}%^]", "")))
+		local title = trim(((entry.name .. (entry.guide and " - " .. shortGuideName(entry.guide) or "")):gsub("[{}%^]", "")))
 		local unique, number = title, 1
 		while used[unique] do
 			number = number + 1

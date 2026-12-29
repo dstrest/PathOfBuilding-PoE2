@@ -1412,7 +1412,7 @@ end
 function CompareTabClass:SelectEntryLoadout(entry, loadoutName)
 	self.treeSearchNeedsSync = true
 	self.configNeedsRebuild = true
-	entry.label = entry.buildLabel .. " / " .. loadoutName
+	entry.label = loadoutName .. " (" .. entry.buildLabel .. ")"
 	self:ApplyEntryLoadout(entry, self.primaryBuild.GetLoadoutByName(entry, loadoutName))
 end
 
@@ -1458,20 +1458,20 @@ function CompareTabClass:UpdateBuildSelector()
 		t_insert(list, { label = entry.label or ("Build " .. i), entryIndex = i })
 	end
 	local active = self:GetActiveCompare()
-	local function addLoadouts(build, prefix, entry)
+	local function addLoadouts(build, suffix, entry)
 		local loadouts = build.controls.buildLoadouts
 		for i = 2, #loadouts.list do
 			local name = loadouts.list[i]
 			-- Headings and commands in this list start with ^7^7
 			if not name:find("^7^7", 1, true) and i ~= loadouts.selIndex and not (active and active.loadoutName == name) then
-				t_insert(list, { label = prefix .. name, loadoutName = name, entry = entry })
+				t_insert(list, { label = name .. suffix, loadoutName = name, entry = entry })
 			end
 		end
 	end
 	if active and not active.loadoutName then
-		addLoadouts(active, active.buildLabel .. " / ", active)
+		addLoadouts(active, " (" .. active.buildLabel .. ")", active)
 	end
-	addLoadouts(self.primaryBuild, "This build / ")
+	addLoadouts(self.primaryBuild, "")
 	t_insert(list, { label = "^7Open another build file...", openFile = true })
 	self.controls.compareBuildSelect:SetList(list)
 	self.controls.compareBuildSelect.selIndex = m_max(self.activeCompareIndex, 1)
