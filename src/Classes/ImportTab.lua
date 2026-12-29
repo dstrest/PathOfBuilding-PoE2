@@ -359,7 +359,7 @@ function ImportTabClass:ImportTab(build)
 		local spec = self.build.treeTab and self.build.treeTab.specList[self.exportSpecIndex]
 		self.controls.poe2ExportPath:SetText(BuildExportPoE2.BuildPath(buildName, spec and spec.treeVersion, self.controls.poe2ExportPath.buf))
 	end
-	self.controls.sectionPoE2Export = new("SectionControl"):SectionControl({ "TOPLEFT", self.controls.sectionBuild, "BOTTOMLEFT", true }, { 0, 18, 650, 384 }, "In-game build planner")
+	self.controls.sectionPoE2Export = new("SectionControl"):SectionControl({ "TOPLEFT", self.controls.sectionBuild, "BOTTOMLEFT", true }, { 0, 18, 650, 412 }, "In-game build planner")
 	self.controls.poe2ExportDesc = new("LabelControl"):LabelControl({"TOPLEFT",self.controls.sectionPoE2Export,"TOPLEFT"}, {6, 14, 0, 16}, "^7Save this build as a .build file the in-game build planner can load, or import a tree from one.")
 	self.controls.poe2ExportDesc2 = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.poe2ExportDesc, "BOTTOMLEFT" }, { 0, 2, 0, 14 }, "^8Each file holds one passive tree, one skill set and one item set.")
 
@@ -494,6 +494,10 @@ function ImportTabClass:ImportTab(build)
 	end)
 	self.controls.poe2ImportSkills.enabled = self.controls.poe2ImportGo.enabled
 	self.controls.poe2ImportSkills.tooltipText = "^7Adds the file's skills to this build as a new skill set."
+	self.controls.guideImport = new("ButtonControl"):ButtonControl({ "TOPLEFT", self.controls.poe2ImportFile, "BOTTOMLEFT" }, { 0, 8, 200, 20 }, "Import Guide as Loadouts...", function()
+		self:OpenGuideImport()
+	end)
+	self.controls.guideImport.tooltipText = "^7Adds every variant of a build guide to this build, each as its own loadout.\nChoose the .zip from Mobalytics' \"Download Build File\" button, or .build files."
 	self:RefreshBuildPlannerFiles()
 
 	-- validate the status of the api the first time
@@ -572,6 +576,68 @@ function ImportTabClass:ImportBuildPlannerSkills(path)
 	if #unknown > 0 then
 		main:OpenMessagePopup("Skill Import", s_format("%d unknown gem(s) were skipped:\n%s", #unknown, t_concat(unknown, "\n")))
 	end
+end
+
+function ImportTabClass:OpenGuideImport()
+	local OpenFileDialog = require("Modules.OpenFileDialog")
+	if OpenFileDialog.IsAvailable() then
+		local home = os.getenv("USERPROFILE")
+		local paths, errMsg = OpenFileDialog.Open("Import build guides", "Build guides", "*.zip;*.build", home and home .. "\\Downloads")
+		if paths then
+			self:ImportGuides(paths)
+		elseif errMsg then
+			main:OpenMessagePopup("Import Error", errMsg)
+		end
+		return
+	end
+	local controls = {}
+	controls.label = new("LabelControl"):LabelControl(nil, { 0, 20, 0, 16 }, "^7Full path of the guide's .zip or .build file:")
+	controls.path = new("EditControl"):EditControl(nil, { 0, 44, 550, 20 }, "", nil, "%c")
+	controls.import = new("ButtonControl"):ButtonControl(nil, { -45, 74, 80, 20 }, "Import", function()
+		main:ClosePopup()
+		self:ImportGuides({ controls.path.buf })
+	end)
+	controls.import.enabled = function() return controls.path.buf:match("%S") ~= nil end
+	controls.cancel = new("ButtonControl"):ButtonControl(nil, { 45, 74, 80, 20 }, "Cancel", function()
+		main:ClosePopup()
+	end)
+	main:OpenPopup(580, 104, "Import build guide", controls, "import", "path", "cancel")
+end
+
+function ImportTabClass:ImportGuides(paths)
+	if main.uniqueDB.loading then
+		main:OpenMessagePopup("Import Error", "Item data is still loading. Please try again in a moment.")
+		return
+	end
+	local GuideImport = require("Modules.GuideImport")
+	local variants, errMsg = GuideImport.ReadGuides(paths)
+	if not variants then
+		main:OpenMessagePopup("Import Error", errMsg)
+		return
+	end
+	local results = GuideImport.Import(self.build, variants)
+	self:RefreshBuildPlannerSets()
+
+	local lines = { s_format("Added %d loadout(s). Choose one from the Loadouts list at the top.", #results) }
+	local seen, unknown = {}, {}
+	for _, result in ipairs(results) do
+		if result.disconnected > 0 then
+			t_insert(lines, s_format("%s: %d passive(s) aren't connected to the class start and were skipped.", result.loadout, result.disconnected))
+		end
+		for _, entry in ipairs(result.unresolved) do
+			if not seen[entry.id] then
+				seen[entry.id] = true
+				t_insert(unknown, entry.id)
+			end
+		end
+	end
+	if #unknown > 0 then
+		t_insert(lines, s_format("%d thing(s) weren't recognised and were skipped:", #unknown))
+		for i = 1, math.min(#unknown, 15) do
+			t_insert(lines, unknown[i])
+		end
+	end
+	main:OpenMessagePopup("Guide Import", t_concat(lines, "\n"))
 end
 
 -- Rebuild the three set dropdowns
